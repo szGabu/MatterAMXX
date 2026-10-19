@@ -10,6 +10,11 @@
 #assert "AMX Mod X versions 1.8.2 and below are not supported."
 #endif
 
+#pragma reqlib matteramxx
+#if !defined AMXMODX_NOAUTOLOAD
+	#pragma loadlib matteramxx
+#endif
+
 /**
  * Called when we get a message coming from Matterbridge
  * 

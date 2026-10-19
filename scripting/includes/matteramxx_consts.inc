@@ -25,7 +25,7 @@
 #define TEAM_2_SYMBOL                   "🟥" // Team 2 in Half-Life, Terrorists in Counter-Strike, RED in Team Fortress
 #define TEAM_3_SYMBOL                   "🟨" // Team 3 in Half-Life, YELLOW in Team Fortress
 #define TEAM_4_SYMBOL                   "🟩" // Team 4 in Half-Life, GREEN in Team Fortress
-#define TEAM_5_SYMBOL                   "⬛️" // Team 5 in Half-Life, then he loops back to 1 to repeat the colors
+#define TEAM_5_SYMBOL                   "⬛️" // Team 5 in Half-Life, then it loops back to 1 to repeat the colors
 #define SPECTATOR_SYMBOL                "⬜️" // Spectator team
 #define DEAD_SYMBOL                     "☠️" // Dead (Ghost), spectating but currently on a team
 
@@ -33,7 +33,7 @@
 
 #define MATTERAMXX_PLUGIN_NAME          "MatterAMXX"
 #define MATTERAMXX_PLUGIN_AUTHOR        "szGabu"
-#define MATTERAMXX_PLUGIN_VERSION       "1.6.0-26w1a"
+#define MATTERAMXX_PLUGIN_VERSION       "2.0.0"
 #define MATTERAMXX_PLUGIN_URL           "https://github.com/szGabu/MatterAMXX"
 #define MATTERAMXX_PLUGIN_DESCRIPTION   "Connect your Matterbridge instance with HLDS"
 

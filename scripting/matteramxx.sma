@@ -123,6 +123,7 @@ new g_szBridgeUrl[BASE_URL_LENGTH];
 new g_szGateway[MAX_NAME_LENGTH];
 new g_szGamename[MAX_NAME_LENGTH];
 
+new g_szCachedSteam64[MAX_PLAYERS+1][MAX_STEAM64_LENGTH];
 new g_szSteamAvatar[MAX_PLAYERS+1][BASE_URL_LENGTH];
 new g_szLastMessages[MAX_PLAYERS+1][MESSAGE_LENGTH];
 new g_bUserConnected[MAX_PLAYERS+1];
@@ -1071,6 +1072,7 @@ public client_disconnected(iClient)
 HandleDisconnectEvent(iClient)
 {
     g_szSteamAvatar[iClient] = "";
+    g_szCachedSteam64[iClient] = "";
     if(!g_bIsIntermission && g_bOutgoingLeave && !is_user_bot(iClient) && g_bUserConnected[iClient])
     {
         if(is_user_bot(iClient) && g_bOutgoingIgnoreBots)
@@ -1131,9 +1133,9 @@ ValidateUser(iClient)
 
     if(IsValidAuthID(szAuthId) && strlen(g_szSteamToken) > 0)
     {
-        new szApiUrl[TARGET_URL_LENGTH], szSteam64[MAX_STEAM64_LENGTH];
-        get_user_info(iClient, "*sid", szSteam64, charsmax(szSteam64));
-        formatex(szApiUrl, sizeof(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, szSteam64);
+        new szApiUrl[TARGET_URL_LENGTH];
+        get_user_info(iClient, "*sid", g_szCachedSteam64[iClient], MAX_STEAM64_LENGTH);
+        formatex(szApiUrl, sizeof(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, g_szCachedSteam64[iClient]);
         ezhttp_get(szApiUrl, "OnPlayerSummaries");
     }
 }
@@ -1173,21 +1175,20 @@ public OnPlayerSummaries(EzHttpRequest:hRequest)
                 if(ezjson_get_type(hPlayerSummary) == EzJSONObject)
                 {
                     // hack: we can't pass iClient to this callback so we have to do this fugly mess
-                    new szSteam64[MAX_STEAM64_LENGTH], szOtherSteam64[MAX_STEAM64_LENGTH];
+                    new szSteam64[MAX_STEAM64_LENGTH];
                     ezjson_object_get_string(hPlayerSummary, "steamid", szSteam64, charsmax(szSteam64));
                     new iClient = 0;
                     new rgPlayers[MAX_PLAYERS], iClientCount;
                     get_players_ex(rgPlayers, iClientCount, GetPlayers_ExcludeBots | GetPlayers_ExcludeHLTV | GetPlayers_IncludeConnecting);
                     for(new iIndex = 0; iIndex < iClientCount; iIndex++)
                     {
-                        get_user_info(rgPlayers[iIndex], "*sid", szOtherSteam64, charsmax(szOtherSteam64));
-                        if(equal(szSteam64, szOtherSteam64))
+                        if(equal(szSteam64, g_szCachedSteam64[rgPlayers[iIndex]]))
                         {
                             iClient = rgPlayers[iIndex];
                             break;
                         }
                     }
-                    
+
                     if(iClient)
                         ezjson_object_get_string(hPlayerSummary, "avatarfull", g_szSteamAvatar[iClient], BASE_URL_LENGTH);
                 }
