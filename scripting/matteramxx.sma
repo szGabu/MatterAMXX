@@ -26,6 +26,7 @@
 #include <amxmisc>
 #include <fakemeta>
 #include <regex>
+#include <nvault>
 #include <fun>
 #tryinclude <hlstocks>
 
@@ -75,6 +76,7 @@ new g_cvarOutgoing_StripColors;
 new g_cvarOutgoing_DisplayMap;
 new g_cvarRetry_Delay;
 new g_cvarSteamToken;
+new g_cvarAvatarCacheDays;
 
 new bool:g_bEnabled;
 
@@ -116,6 +118,7 @@ new bool:g_bOutgoingDisplayMap = false;
 new bool:g_bOutgoingJoinQuitPlayerCount = false;
 new Float:g_fRetryDelay = 0.0;
 new g_szSteamToken[BASE_URL_LENGTH];
+new g_iAvatarCacheDays = 0;
 
 new g_szIncomingUri[BASE_URL_LENGTH];
 new g_szOutgoingUri[BASE_URL_LENGTH];
@@ -127,6 +130,11 @@ new g_szCachedSteam64[MAX_PLAYERS+1][MAX_STEAM64_LENGTH];
 new g_szSteamAvatar[MAX_PLAYERS+1][BASE_URL_LENGTH];
 new g_szLastMessages[MAX_PLAYERS+1][MESSAGE_LENGTH];
 new g_bUserConnected[MAX_PLAYERS+1];
+
+// Avatar URLs are cached by SteamID64 so they survive clients dropping mid-connection (e.g. to download from FastDL)
+// and so the Steam Web API isn't queried every time the same player joins.
+new g_hAvatarVault = INVALID_HANDLE;
+new Trie:g_tPendingAvatars = Invalid_Trie;
 
 new bool:g_bTeamPlay = false;
 
@@ -164,6 +172,17 @@ enum aCurrentGame
     GAME_OPFOR,
     GAME_DMC,
 }
+
+enum
+{
+    AVATAR_CACHE_MISS = 0,
+    AVATAR_CACHE_STALE,
+    AVATAR_CACHE_FRESH
+}
+
+// how long, in seconds, an unanswered avatar request blocks a new one for the same player
+#define AVATAR_PENDING_TIMEOUT          60
+#define AVATAR_VAULT_NAME               "matteramxx_avatars"
 
 enum _: aMessageQueueStruct
 {
@@ -257,7 +276,14 @@ public plugin_init()
     g_cvarRetry_Delay = create_cvar(                        "amx_matter_bridge_retry_delay",                        "3.0",                                                FCVAR_NONE,       "In seconds, how long the server has wait before retrying a connection when it was interrupted.");
     g_cvarSteamToken = create_cvar(                         "amx_matter_bridge_steam_token",                        "",                                                   FCVAR_PROTECTED,  "Steam Web API Token, this is required for player avatars to render.^n^nYou can get one here:^nhttps://steamcommunity.com/dev/apikey");
 
+    g_cvarAvatarCacheDays = create_cvar(                    "amx_matter_bridge_avatar_cache_days",                  "7",                                                  FCVAR_NONE,       "In days, how long a player's Steam avatar URL is kept in the cache before it's queried again from the Steam Web API. 0 keeps it forever.", true, 0.0);
+
     AutoExecConfig();
+
+    g_hAvatarVault = nvault_open(AVATAR_VAULT_NAME);
+    if(g_hAvatarVault == INVALID_HANDLE)
+        log_amx("Couldn't open the avatar cache vault ^"%s^". Avatars will be queried on every join.", AVATAR_VAULT_NAME);
+    g_tPendingAvatars = TrieCreate();
 
     register_dictionary("matteramxx.txt");
 
@@ -309,6 +335,11 @@ public OnConfigsExecuted()
     bind_pcvar_string(g_cvarForcePrefix, g_szForcePrefix, charsmax(g_szForcePrefix));
     bind_pcvar_float(g_cvarRetry_Delay, g_fRetryDelay);
     bind_pcvar_string(g_cvarSteamToken, g_szSteamToken, charsmax(g_szSteamToken));
+    bind_pcvar_num(g_cvarAvatarCacheDays, g_iAvatarCacheDays);
+
+    // drop expired avatars so the vault doesn't grow forever
+    if(g_hAvatarVault != INVALID_HANDLE && g_iAvatarCacheDays > 0)
+        nvault_prune(g_hAvatarVault, 0, get_systime() - (g_iAvatarCacheDays * 86400));
     
     new hCvarTeamPlay = get_cvar_pointer("mp_teamplay");
 
@@ -407,6 +438,12 @@ public plugin_end()
 
     if(g_hSteamPattern)
         regex_free(g_hSteamPattern);
+
+    if(g_hAvatarVault != INVALID_HANDLE)
+        nvault_close(g_hAvatarVault);
+
+    if(g_tPendingAvatars != Invalid_Trie)
+        TrieDestroy(g_tPendingAvatars);
 
     DestroyForward(g_hPrintMessageForward);
 }
@@ -1110,6 +1147,11 @@ HandleDisconnectEvent(iClient)
 
 public client_putinserver(iClient)
 {
+    // the client may have dropped right after authorizing (e.g. to download from FastDL) and come back,
+    // so make sure we have an avatar now; this is a cache hit or a no-op if a request is already in flight
+    if(g_hSteamPattern && !is_user_bot(iClient) && StrEmpty(g_szSteamAvatar[iClient]) && is_user_authorized(iClient))
+        ValidateUser(iClient);
+
     if(g_bOutgoingJoin && g_bJoinDelayDone)
     {
         if(g_fOutgoingJoinWait > 0.0)
@@ -1131,17 +1173,91 @@ ValidateUser(iClient)
     new szAuthId[MAX_AUTHID_LENGTH];
     get_user_authid(iClient, szAuthId, charsmax(szAuthId));
 
-    if(IsValidAuthID(szAuthId) && strlen(g_szSteamToken) > 0)
+    if(!IsValidAuthID(szAuthId))
+        return;
+
+    if(!GetUserSteam64(iClient, szAuthId, g_szCachedSteam64[iClient], charsmax(g_szCachedSteam64[])))
+        return;
+
+    // a stale entry is still used right away, but we refresh it in the background
+    if(LoadCachedAvatar(g_szCachedSteam64[iClient], g_szSteamAvatar[iClient], charsmax(g_szSteamAvatar[])) == AVATAR_CACHE_FRESH)
     {
-        new szApiUrl[TARGET_URL_LENGTH];
-        get_user_info(iClient, "*sid", g_szCachedSteam64[iClient], MAX_STEAM64_LENGTH);
-        formatex(szApiUrl, sizeof(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, g_szCachedSteam64[iClient]);
-        ezhttp_get(szApiUrl, "OnPlayerSummaries");
+        if(g_iPluginFlags & AMX_FLAG_DEBUG)
+            server_print("[DEBUG] %s::ValidateUser() - Avatar for %s loaded from cache: %s", __BINARY__, g_szCachedSteam64[iClient], g_szSteamAvatar[iClient]);
+        return;
     }
+
+    RequestAvatar(g_szCachedSteam64[iClient]);
+}
+
+/**
+ * Gets the SteamID64 of a client, first from the *sid infokey and, if it isn't there, by converting the AuthID.
+ */
+bool:GetUserSteam64(iClient, const szAuthId[], szSteam64[], iLen)
+{
+    get_user_info(iClient, "*sid", szSteam64, iLen);
+    if(strlen(szSteam64) == MAX_STEAM64_LENGTH - 1 && is_str_num(szSteam64))
+        return true;
+
+    // STEAM_X:Y:Z -> 76561197960265728 + Z*2 + Y
+    // pawn cells are 32 bits, so the 17 digit number is built as two halves of 8 and 9 digits
+    new iY = szAuthId[8] - '0';
+    new iZ = str_to_num(szAuthId[10]);
+    new iLow = 960265728 + (iZ % 500000000) * 2 + iY;
+    new iHigh = 76561197 + (iZ / 500000000) + (iLow / 1000000000);
+    iLow %= 1000000000;
+    formatex(szSteam64, iLen, "%d%09d", iHigh, iLow);
+    return true;
+}
+
+/**
+ * Looks up a cached avatar URL for a SteamID64.
+ *
+ * @return AVATAR_CACHE_MISS, AVATAR_CACHE_STALE (found but older than amx_matter_bridge_avatar_cache_days) or AVATAR_CACHE_FRESH
+ */
+LoadCachedAvatar(const szSteam64[], szAvatar[], iLen)
+{
+    new iTimestamp;
+    if(g_hAvatarVault == INVALID_HANDLE || !nvault_lookup(g_hAvatarVault, szSteam64, szAvatar, iLen, iTimestamp) || StrEmpty(szAvatar))
+    {
+        szAvatar[0] = EOS;
+        return AVATAR_CACHE_MISS;
+    }
+
+    if(g_iAvatarCacheDays > 0 && get_systime() - iTimestamp > g_iAvatarCacheDays * 86400)
+        return AVATAR_CACHE_STALE;
+
+    return AVATAR_CACHE_FRESH;
+}
+
+RequestAvatar(const szSteam64[])
+{
+    if(StrEmpty(g_szSteamToken) || StrEmpty(szSteam64))
+        return;
+
+    // don't query the same player twice while a request is still in flight
+    new iRequestTime;
+    if(TrieGetCell(g_tPendingAvatars, szSteam64, iRequestTime) && get_systime() - iRequestTime < AVATAR_PENDING_TIMEOUT)
+        return;
+
+    TrieSetCell(g_tPendingAvatars, szSteam64, get_systime());
+
+    new szApiUrl[TARGET_URL_LENGTH];
+    formatex(szApiUrl, charsmax(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, szSteam64);
+
+    // the SteamID64 travels with the request, so the answer is matched to the player
+    // even if they dropped and reconnected (maybe on another slot) in the meantime
+    new EzHttpOptions:hOptions = ezhttp_create_options();
+    ezhttp_option_set_user_data(hOptions, szSteam64, strlen(szSteam64) + 1);
+    ezhttp_get(szApiUrl, "OnPlayerSummaries", hOptions);
 }
 
 public OnPlayerSummaries(EzHttpRequest:hRequest)
 {
+    new szSteam64[MAX_STEAM64_LENGTH];
+    ezhttp_get_user_data(hRequest, szSteam64);
+    TrieDeleteKey(g_tPendingAvatars, szSteam64);
+
     if(ezhttp_get_error_code(hRequest) != EZH_OK)
     {
         server_print("[MatterAMXX] %L", LANG_SERVER, "MATTERAMXX_FAILED_RETRIEVE_AVATAR");
@@ -1163,6 +1279,8 @@ public OnPlayerSummaries(EzHttpRequest:hRequest)
     ezjson_serial_to_string(hRequestHandle, szResponse, charsmax(szResponse));
     hJson = ezjson_parse(szResponse);
 
+    new szAvatar[BASE_URL_LENGTH];
+
     if(ezjson_get_type(hJson) == EzJSONObject)
     {
         new EzJSON:hResponse = ezjson_object_get_value(hJson, "response");
@@ -1174,23 +1292,9 @@ public OnPlayerSummaries(EzHttpRequest:hRequest)
                 new EzJSON:hPlayerSummary = ezjson_array_get_value(hPlayers, 0);
                 if(ezjson_get_type(hPlayerSummary) == EzJSONObject)
                 {
-                    // hack: we can't pass iClient to this callback so we have to do this fugly mess
-                    new szSteam64[MAX_STEAM64_LENGTH];
-                    ezjson_object_get_string(hPlayerSummary, "steamid", szSteam64, charsmax(szSteam64));
-                    new iClient = 0;
-                    new rgPlayers[MAX_PLAYERS], iClientCount;
-                    get_players_ex(rgPlayers, iClientCount, GetPlayers_ExcludeBots | GetPlayers_ExcludeHLTV | GetPlayers_IncludeConnecting);
-                    for(new iIndex = 0; iIndex < iClientCount; iIndex++)
-                    {
-                        if(equal(szSteam64, g_szCachedSteam64[rgPlayers[iIndex]]))
-                        {
-                            iClient = rgPlayers[iIndex];
-                            break;
-                        }
-                    }
-
-                    if(iClient)
-                        ezjson_object_get_string(hPlayerSummary, "avatarfull", g_szSteamAvatar[iClient], BASE_URL_LENGTH);
+                    if(StrEmpty(szSteam64))
+                        ezjson_object_get_string(hPlayerSummary, "steamid", szSteam64, charsmax(szSteam64));
+                    ezjson_object_get_string(hPlayerSummary, "avatarfull", szAvatar, charsmax(szAvatar));
                 }
                 ezjson_free(hPlayerSummary);
             }
@@ -1199,6 +1303,22 @@ public OnPlayerSummaries(EzHttpRequest:hRequest)
         ezjson_free(hResponse);
     }
     ezjson_free(hJson);
+
+    if(StrEmpty(szSteam64) || StrEmpty(szAvatar))
+        return;
+
+    if(g_hAvatarVault != INVALID_HANDLE)
+        nvault_set(g_hAvatarVault, szSteam64, szAvatar);
+
+    if(g_iPluginFlags & AMX_FLAG_DEBUG)
+        server_print("[DEBUG] %s::OnPlayerSummaries() - Avatar for %s is %s", __BINARY__, szSteam64, szAvatar);
+
+    // hand it to whoever owns this SteamID64 right now, connecting or not
+    for(new iClient = 1; iClient <= MaxClients; iClient++)
+    {
+        if(equal(szSteam64, g_szCachedSteam64[iClient]))
+            copy(g_szSteamAvatar[iClient], charsmax(g_szSteamAvatar[]), szAvatar);
+    }
 }
 
 ShowJoinMessage(iClient)
