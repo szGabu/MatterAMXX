@@ -1110,7 +1110,12 @@ HandleDisconnectEvent(iClient)
 {
     g_szSteamAvatar[iClient] = "";
     g_szCachedSteam64[iClient] = "";
-    if(!g_bIsIntermission && g_bOutgoingLeave && !is_user_bot(iClient) && g_bUserConnected[iClient])
+
+    // clear the slot no matter what, so a stale flag never makes the next occupant send a leave message
+    new bool:bWasConnected = bool:g_bUserConnected[iClient];
+    g_bUserConnected[iClient] = false;
+
+    if(!g_bIsIntermission && g_bOutgoingLeave && !is_user_bot(iClient) && bWasConnected)
     {
         if(is_user_bot(iClient) && g_bOutgoingIgnoreBots)
             return;
@@ -1129,7 +1134,6 @@ HandleDisconnectEvent(iClient)
             formatex(szMessage, charsmax(szMessage), "%L [%d/%d]", LANG_SERVER, "MATTERAMXX_MESSAGE_LEFT", szUserName, get_playersnum_ex((g_bOutgoingIgnoreBots ? GetPlayers_ExcludeBots : GetPlayers_None) | (g_bOutgoingIgnoreHLTV ? GetPlayers_ExcludeHLTV : GetPlayers_None))-1, get_maxplayers());
         else
             formatex(szMessage, charsmax(szMessage), "%L", LANG_SERVER, "MATTERAMXX_MESSAGE_LEFT", szUserName);
-        g_bUserConnected[iClient] = false;
 
         if(g_bOutgoingZwspAt)
             replace_string(szMessage, charsmax(szMessage), "@", "@​");
@@ -1151,6 +1155,12 @@ public client_putinserver(iClient)
     // so make sure we have an avatar now; this is a cache hit or a no-op if a request is already in flight
     if(g_hSteamPattern && !is_user_bot(iClient) && StrEmpty(g_szSteamAvatar[iClient]) && is_user_authorized(iClient))
         ValidateUser(iClient);
+
+    // the player is in the server from now on, whether or not a join message is ever sent for them.
+    // this used to be set only when the join message went out, so players carried over a map change
+    // (who are put in during the join delay) or servers with join messages off never got a leave message
+    g_bUserConnected[iClient] = true;
+    g_szLastMessages[iClient] = "";
 
     if(g_bOutgoingJoin && g_bJoinDelayDone)
     {
@@ -1343,9 +1353,6 @@ ShowJoinMessage(iClient)
     else
         formatex(szMessage, charsmax(szMessage), "%L", LANG_SERVER, "MATTERAMXX_MESSAGE_JOINED", szUserName);
     
-    g_bUserConnected[iClient] = true;
-    g_szLastMessages[iClient] = "";
-
     if(g_bOutgoingZwspAt)
         replace_string(szMessage, charsmax(szMessage), "@", "@​");
     
