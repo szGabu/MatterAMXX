@@ -12,6 +12,7 @@
 #define TOKEN_LENGTH                    128
 #define MAX_STEAM64_LENGTH              18
 #define SHORT_LENGTH                    16
+#define MD5_HASH_LENGTH                 33
 #define PREFIX_LENGTH                   8
 #define CVARLIST_TRIES                  6 //cannot be more than 6, inclusive, starts from 0
 #define IP_REGEX                        "((?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){2})((?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]))"
