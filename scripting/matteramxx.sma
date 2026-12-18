@@ -275,8 +275,7 @@ public plugin_init()
     g_cvarForcePrefix = create_cvar(                        "amx_matter_bridge_force_prefix",                       "",                                                   FCVAR_NONE,       "For messages displayed in the in-game chat, the value of this cvar will be always prefixed before the username.");
     g_cvarRetry_Delay = create_cvar(                        "amx_matter_bridge_retry_delay",                        "3.0",                                                FCVAR_NONE,       "In seconds, how long the server has wait before retrying a connection when it was interrupted.");
     g_cvarSteamToken = create_cvar(                         "amx_matter_bridge_steam_token",                        "",                                                   FCVAR_PROTECTED,  "Steam Web API Token, this is required for player avatars to render.^n^nYou can get one here:^nhttps://steamcommunity.com/dev/apikey");
-
-    g_cvarAvatarCacheDays = create_cvar(                    "amx_matter_bridge_avatar_cache_days",                  "7",                                                  FCVAR_NONE,       "In days, how long a player's Steam avatar URL is kept in the cache before it's queried again from the Steam Web API. 0 keeps it forever.", true, 0.0);
+    g_cvarAvatarCacheDays = create_cvar(                    "amx_matter_bridge_avatar_cache_days",                  "1",                                                  FCVAR_NONE,       "In days, how long a player's Steam avatar URL is kept in the cache before it's queried again from the Steam Web API. 0 keeps it forever.", true, 0.0);
 
     AutoExecConfig();
 
@@ -1152,13 +1151,10 @@ public client_putinserver(iClient)
     if(g_hSteamPattern && !is_user_bot(iClient) && StrEmpty(g_szSteamAvatar[iClient]) && is_user_authorized(iClient))
         ValidateUser(iClient);
 
-    if(g_bOutgoingJoin && g_bJoinDelayDone)
-    {
-        if(g_fOutgoingJoinWait > 0.0)
-            set_task(g_fOutgoingJoinWait, "Task_ClientPutInServerDelayed", get_user_userid(iClient));
-        else
-            ShowJoinMessage(iClient);
-    }
+    if(g_fOutgoingJoinWait > 0.0)
+        set_task(g_fOutgoingJoinWait, "Task_ClientPutInServerDelayed", get_user_userid(iClient));
+    else
+        ShowJoinMessage(iClient);
 }
 
 public Task_ClientPutInServerDelayed(iUserId)
@@ -1323,10 +1319,19 @@ public OnPlayerSummaries(EzHttpRequest:hRequest)
 
 ShowJoinMessage(iClient)
 {
+    g_bUserConnected[iClient] = true;
+    g_szLastMessages[iClient] = "";
+
+    if(!g_bOutgoingJoin)
+        return;
+
     if(is_user_bot(iClient) && g_bOutgoingIgnoreBots)
         return;
 
     if(is_user_hltv(iClient) && g_bOutgoingIgnoreHLTV)
+        return;
+
+    if(!g_bJoinDelayDone)
         return;
 
     new szUserName[MAX_NAME_LENGTH], szMessage[MESSAGE_LENGTH];
@@ -1342,9 +1347,6 @@ ShowJoinMessage(iClient)
         formatex(szMessage, charsmax(szMessage), "%L [%d/%d]", LANG_SERVER, "MATTERAMXX_MESSAGE_JOINED", szUserName, get_playersnum_ex((g_bOutgoingIgnoreBots ? GetPlayers_ExcludeBots : GetPlayers_None) | (g_bOutgoingIgnoreHLTV ? GetPlayers_ExcludeHLTV : GetPlayers_None)), get_maxplayers());
     else
         formatex(szMessage, charsmax(szMessage), "%L", LANG_SERVER, "MATTERAMXX_MESSAGE_JOINED", szUserName);
-    
-    g_bUserConnected[iClient] = true;
-    g_szLastMessages[iClient] = "";
 
     if(g_bOutgoingZwspAt)
         replace_string(szMessage, charsmax(szMessage), "@", "@​");
