@@ -66,7 +66,7 @@ public plugin_init()
     g_cvarComputeThreshold = create_cvar("amx_matter_lagchecker_cpu_threshold", "75", FCVAR_NONE, "If CPU percent is above this, send an alert.", true, 0.0, true, 100.0);
     g_cvarFramesThreshold = create_cvar("amx_matter_lagchecker_fps_threshold", "30", FCVAR_NONE, "If FPS percent (based on sys_ticrate) is below this, send an alert.", true, 0.0, true, 100.0);
     g_cvarLossThreshold = create_cvar("amx_matter_lagchecker_loss_threshold", "5", FCVAR_NONE, "Packet loss percent considered problematic. If the player complaining is above this, they are told their connection is the problem. If the average loss of all players is above this, an alert is sent (the server network may be the problem). 0 disables loss checks.", true, 0.0, true, 100.0);
-    g_cvarRestartMode = create_cvar("amx_matter_lagchecker_restart_mode", "1", FCVAR_NONE, "What to do when the server can't keep up. 0 = Only notify, never restart. 1 = Announce the restart during intermission and force a crash when the map changes. 2 = Force a crash immediately. Crashing is intended to be used with a process manager or -autorestart so the server comes back up.", true, 0.0, true, 2.0);
+    g_cvarRestartMode = create_cvar("amx_matter_lagchecker_restart_mode", "0", FCVAR_NONE, "What to do when the server can't keep up. 0 = Only notify, never restart. 1 = Announce the restart during intermission and force a crash when the map changes. 2 = Force a crash immediately. Crashing is intended to be used with a process manager or -autorestart so the server comes back up.", true, 0.0, true, 2.0);
     AutoExecConfig();
 
     register_dictionary("matteramxx.txt");
