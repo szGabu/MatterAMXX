@@ -149,8 +149,6 @@ new g_iPluginFlags;
 
 new g_hSayTextUserMessage;
 
-new const sHexTable[] = "0123456789ABCDEF";
-
 enum (*= 2)
 {
     CHAT_TYPE_ALL = 1,
@@ -240,7 +238,7 @@ public plugin_init()
 
     g_cvarEnabled = create_cvar(                            "amx_matter_enable",                                    "1",                                                  FCVAR_NONE,       "Determines if MatterAMXX should be enabled.");
     g_cvarSystemAvatarUrl = create_cvar(                    "amx_matter_system_avatar",                             "",                                                   FCVAR_PROTECTED,  "URL of the image that will be used as avatar in system messages (In protocols that support it).");
-    g_cvarAutogenAvatarUrl = create_cvar(                   "amx_matter_autogenerate_avatar",                       "",                                                   FCVAR_PROTECTED,  "URL of the image that will be used as avatar in unauthenticated player messages (In protocols that support it).^nUse %s to pass the name as a parameter.^nThis will be used is Steam API Token is not provided.");
+    g_cvarAutogenAvatarUrl = create_cvar(                   "amx_matter_autogenerate_avatar",                       "",                                                   FCVAR_PROTECTED,  "URL of the image that will be used as avatar in unauthenticated player messages (In protocols that support it).^nUse %s to pass an MD5 hash of the name as a parameter.^nThis will be used is Steam API Token is not provided.");
     g_cvarBridgeProtocol = create_cvar(                     "amx_matter_bridge_protocol",                           "http",                                               FCVAR_PROTECTED,  "Protocol of where the bridge is located.");
     g_cvarBridgeHost = create_cvar(                         "amx_matter_bridge_host",                               "localhost",                                          FCVAR_PROTECTED,  "Host of where the bridge is located.");
     g_cvarBridgePort = create_cvar(                         "amx_matter_bridge_port",                               "1337",                                               FCVAR_PROTECTED,  "Port of where the bridge is located.");
@@ -895,9 +893,10 @@ SayMessage_Process(iClient, iMessageSource)
             }
             else if(!StrEmpty(g_szAutogenAvatarUrl))
             {
-                new szEncodedName[MAX_NAME_LENGTH];
-                EncodeURL(szUserName, szEncodedName, charsmax(szEncodedName));
-                formatex(szAvatarUrlFull, charsmax(szAvatarUrlFull), g_szAutogenAvatarUrl, szEncodedName);
+                // the name is hashed so the URL never carries characters that need encoding
+                new szNameHash[MD5_HASH_LENGTH];
+                hash_string(szUserName, Hash_Md5, szNameHash, charsmax(szNameHash));
+                formatex(szAvatarUrlFull, charsmax(szAvatarUrlFull), g_szAutogenAvatarUrl, szNameHash);
             }
 
             if(g_iPluginFlags & AMX_FLAG_DEBUG)
@@ -1418,50 +1417,6 @@ StripColorCodesFromString(szMessage[])
 		i++;
 	}
 	szMessage[j] = 0;
-}
-
-//thanks to Th3-822
-EncodeURL(const szString[], szResult[], iLen)
-{
-    new from, c, to;
-
-    while(from < iLen)
-    {
-        c = szString[from++];
-        if(c == 0)
-        {
-            szResult[to++] = c;
-            break;
-        }
-        else if(c == ' ')
-        {
-            szResult[to++] = '_';
-        }
-        else if(!(0 <= c <= 255))
-        { // UTF-8 Fix (Doesn't encode put .)
-            szResult[to++] = '_';
-        }
-        else if((c < '0' && c != '-' && c != '.') ||
-                (c < 'A' && c > '9') ||
-                (c > 'Z' && c < 'a' && c != '_') ||
-                (c > 'z'))
-        {
-            if((to + 3) > iLen)
-            {
-                szResult[to] = 0;
-                break;
-            }
-            // UTF-8 Fix - Need to check real c values.
-            /* if(c < 0) c = 256 + c; */
-            szResult[to++] = '_';
-            szResult[to++] = sHexTable[c >> 4];
-            szResult[to++] = sHexTable[c & 15];
-        }
-        else
-        {
-            szResult[to++] = c;
-        }
-    }
 }
 
 SendMessageREST(EzJSON:hJson, const szGateway[])
